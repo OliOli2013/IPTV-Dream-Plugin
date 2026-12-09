@@ -40,7 +40,7 @@ Domyślny typ serwisu **4097** korzysta z odtwarzacza image. **5002** wymaga Ser
 
 ## Instalacja
 
-Wgraj odpowiednią paczkę do `/tmp` tunera.
+Pobierz [IPK (OPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.0.0/enigma2-plugin-extensions-iptvdream_9.0.0_all.ipk) lub [DEB (DPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.0.0/enigma2-plugin-extensions-iptvdream_9.0.0_all.deb) z oficjalnego wydania i wgraj właściwy plik do `/tmp` tunera.
 
 IPK:
 ```sh
@@ -54,13 +54,17 @@ dpkg -i /tmp/enigma2-plugin-extensions-iptvdream_9.0.0_all.deb
 
 Następnie zrestartuj GUI z menu odbiornika. Jeżeli system zgłosi brak zależności, doinstaluj je z jego własnego feedu. Nie wymuszaj ignorowania zależności.
 
-Instalator źródłowy po opublikowaniu zmian:
+Alternatywnie: instalator z repozytorium (bez automatycznego restartu):
 ```sh
 wget -qO /tmp/iptvdream-installer.sh https://raw.githubusercontent.com/OliOli2013/IPTV-Dream-Plugin/main/installer.sh
 sh /tmp/iptvdream-installer.sh --no-restart
 ```
 
 Konfiguracja i zapisane portale pozostają w `/etc/enigma2`; paczka nie zawiera ani nie nadpisuje danych użytkownika.
+
+## Zgłaszanie błędów
+
+Opisz model tunera, wersję systemu, wersję wtyczki i kroki do odtworzenia. Przed wklejeniem logu lub zrzutu ekranu usuń adresy portali i strumieni, identyfikatory MAC, loginy, hasła i tokeny.
 
 ## Budowanie i sprawdzanie
 
