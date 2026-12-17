@@ -1,5 +1,7 @@
 # IPTV Dream 9.0.0
 
+[Wydanie 9.0.0 · 22.11.2026](https://aio-iptv-projekt.pages.dev/plugin-iptv-dream) · [Archiwum dokumentacji](docs/archive/README.md)
+
 Wtyczka IPTV dla Enigma2 z Pythonem 3. M3U/M3U8, Xtream i MAC/Stalker, eksport bukietów, EPGImport, pikony i WebIF.
 
 ## Co zmieniono
