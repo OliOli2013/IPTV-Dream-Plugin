@@ -3,9 +3,9 @@ Version: @VERSION@
 Architecture: all
 Section: extra
 Priority: optional
-Depends: enigma2, python3-requests, python3-twisted-core
+Depends: enigma2, python3-requests, python3-twisted-core, python3-xml, python3-compression
 Recommends: python3-twisted-web, python3-pillow, enigma2-plugin-extensions-epgimport
 Maintainer: Paweł Pawełek <aio-iptv@wp.pl>
 License: GPL-3.0
-Homepage: https://olioli2013.github.io/aio-iptv-projekt/
+Homepage: https://aio-iptv-projekt.pages.dev/plugin-iptv-dream
 Description: IPTV Dream for Enigma2 Python 3 - LIVE/VOD player, M3U, Xtream, MAC, EPG, picons and WebIF

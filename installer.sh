@@ -150,9 +150,29 @@ echo " Dest: ${PLUGIN_DST}"
 echo " Restart GUI: $( [ "$RESTART_GUI" -eq 1 ] && echo TAK || echo NIE )"
 echo "=================================================="
 
+# OPKG marks explicitly installed packages as "user" on OpenPLi.
+# Import checks also cover dependency failures after a partial image upgrade.
+ensure_module() {
+  module="$1"
+  pkg="$2"
+  if python3 -c "import $module" >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v opkg >/dev/null 2>&1; then
+    status=$(opkg status "$pkg" 2>/dev/null | sed -n 's/^Status: *//p' | head -n 1)
+    case "$status" in
+      "install user installed"|"install ok installed")
+        die "Pakiet $pkg jest zainstalowany, ale Python nie może wczytać $module. Sprawdź spójność pakietów obrazu."
+        ;;
+    esac
+    log "Brak $module. Instaluję $pkg z repozytorium obrazu."
+    opkg install "$pkg" || die "Brak $pkg na tunerze. Odśwież listy pakietów poleceniem opkg update i ponów instalację."
+  fi
+  python3 -c "import $module" >/dev/null 2>&1 || die "Nie można wczytać $module. Doinstaluj $pkg z repozytorium systemu."
+}
+
 # ===== Wymagane narzędzia =====
 need_cmd wget
-need_cmd unzip
 need_cmd cp
 need_cmd rm
 need_cmd mkdir
@@ -171,6 +191,11 @@ mkdir "$LOCK" || die "Nie można założyć blokady. Sprawdź, czy instalator IP
 LOCKED=1
 TMP_BASE=$(mktemp -d /tmp/iptvdream_install.XXXXXX) || die "Nie mogę utworzyć katalogu tymczasowego."
 
+ensure_module requests python3-requests
+ensure_module twisted.internet.reactor python3-twisted-core
+ensure_module zipfile python3-compression
+ensure_module xml.sax.saxutils python3-xml
+
 # ZIP URL (branch lub tag)
 ZIP_URL_HEADS="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/archive/refs/heads/${GITHUB_REF}.zip"
 ZIP_URL_TAGS="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/archive/refs/tags/${GITHUB_REF}.zip"
@@ -183,7 +208,22 @@ if [ $? -ne 0 ] || [ ! -s "$ZIP_FILE" ]; then
 fi
 
 log "Rozpakowywanie..."
-unzip -q "$ZIP_FILE" -d "$TMP_BASE/unzip" || die "Błąd rozpakowania ZIP."
+# Only unpack runtime candidates. No separate unzip executable is needed.
+python3 - "$ZIP_FILE" "$TMP_BASE/unzip" <<'PYZIP' || die "Błąd rozpakowania ZIP."
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    for member in archive.infolist():
+        parts = member.filename.split("/")
+        if ".." in parts or parts[0] == "" or "\\" in member.filename:
+            raise SystemExit("Niepoprawna ścieżka ZIP")
+        if member.is_dir() or any(x in (".github", "tests", "docs", "pliki", "packaging", "__pycache__") for x in parts):
+            continue
+        if member.filename.endswith((".ipk", ".deb", ".zip", ".html")):
+            continue
+        archive.extract(member, sys.argv[2])
+PYZIP
 
 # katalog główny rozpakowanego repo: IPTV-Dream-Plugin-main lub IPTV-Dream-Plugin-vX
 ROOT_DIR="$(find "$TMP_BASE/unzip" -maxdepth 1 -type d -name "${GITHUB_REPO}-*" | head -n 1)"

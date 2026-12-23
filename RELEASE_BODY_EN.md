@@ -1,3 +1,5 @@
-IPTV Dream 9.0.0 adds a local IPTV Dream / AIO Hub Enigma 2 intro, a paged LIVE/VOD browser, native playback, search, filters and recent launch history.
+Version 9.0.1 fixes the native player skin on OpenPLi 10, adds dependency checks and updates EPGImport mappings for live channels. Exporting bouquets preserves custom EPG sources. The channel map contains no private streaming URLs.
 
-Fixes cover GUI thread access, cancelled tasks, Xtream parsing, stream headers, HLS, settings persistence and consistent runtime installation. Python 3 required. Receiver playback with real providers has not been tested in this environment.
+Install the IPK on OpenPLi, restart the GUI, open the playlist and run “Install EPG + map”. Select a source in EPGImport and start a manual import. When importing bouquet channels only, export the playlist to bouquets first.
+
+Tested on a computer. Receiver playback and live EPG reception still need hardware verification.

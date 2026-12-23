@@ -1,5 +1,5 @@
-IPTV Dream 9.0.0 dodaje lokalne intro IPTV Dream / AIO Hub Enigma 2, przeglądarkę LIVE/VOD z odtwarzaniem, wyszukiwaniem, filtrami i historią uruchomionych pozycji.
+Wydanie 9.0.1 poprawia wybór systemowej skórki odtwarzacza, instalację zależności w OpenPLi 10.0 i mapowanie EPG dla kanałów LIVE. Adres strumienia nie trafia do mapy EPG. Eksport bukietu zachowuje skonfigurowane źródła.
 
-Poprawiono pracę wątków, anulowanie zadań, parsowanie dużych list Xtream, obsługę nagłówków i HLS, zapis konfiguracji oraz instalację. IPK i DEB zawierają ten sam kod. Usunięto nieużywane duplikaty modułów.
+Na OpenPLi wybierz IPK. Po aktualizacji zrestartuj GUI, wczytaj listę i wybierz „Instaluj EPG + przypisz”. Następnie wybierz źródło w EPGImport i uruchom import. Opcja „tylko kanały z bukietów” wymaga wcześniejszego eksportu listy.
 
-Wymagany Python 3. Domyślny serwis 4097; 5002 wymaga ServiceApp i exteplayer3. Testy komputerowe przeszły; działanie na fizycznym tunerze i z rzeczywistymi źródłami pozostaje do weryfikacji.
+Testy wykonano na komputerze. Odtwarzanie i odbiór EPG na fizycznym tunerze wymagają sprawdzenia.

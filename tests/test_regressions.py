@@ -4,6 +4,7 @@ from __future__ import absolute_import
 
 import importlib
 import os
+from pathlib import Path
 import sys
 import tempfile
 import types
@@ -165,6 +166,44 @@ class ExportRegressionTests(unittest.TestCase):
 
         ET.parse(exporter.EPG_CHANNEL_FILE)
         ET.parse(exporter.EPG_SOURCE_FILE)
+
+    def test_openpli_epg_references_match_bouquet_without_stream_credentials(self):
+        channel = {"title": 'Films & "TV"', "epg_id": 'Test "TV" & HD',
+                   "url": "https://example.test/live/secret/1.ts", "group": "Filmy"}
+        for service_type in ("4097", "5002"):
+            with self.subTest(service_type=service_type):
+                exporter.export_bouquets([channel], "Group", service_type=service_type)
+                refs = ET.parse(exporter.EPG_CHANNEL_FILE).findall("channel")
+                self.assertIn(channel["epg_id"], [ref.get("id") for ref in refs])
+                self.assertTrue(all("%3a//" in ref.text.lower() for ref in refs))
+                self.assertNotIn("secret", Path(exporter.EPG_CHANNEL_FILE).read_text())
+                bouquet = next(Path(self.bouquet_dir).glob("userbouquet.iptv_dream_*.tv"))
+                line = next(s for s in bouquet.read_text().splitlines() if s.startswith("#SERVICE "))
+                expected = decode_service_line(line)[0]
+                self.assertEqual(expected[0], service_type)
+                self.assertTrue(all(r.text.split(":")[:10] == expected for r in refs))
+
+    def test_mapping_action_matches_player_and_keeps_custom_source(self):
+        os.mkdir(self.epg_dir)
+        saved = '<sources><source><url>https://example.test/custom.xml</url></source></sources>'
+        Path(exporter.EPG_SOURCE_FILE).write_text(saved)
+        channel = {"title": "TV", "url": "https://example.test/live/1.ts", "epg_id": "One.pl"}
+        media = [channel, {"title": "VOD", "url": "https://example.test/movie/a.mp4"},
+                 {"url": "https://example.test/1.mp4", "type": "vod"}, {"url": ""}]
+        self.assertEqual(exporter.map_playlist_epg(media, "4097"), 1)
+        ref = ET.parse(exporter.EPG_CHANNEL_FILE).find("channel[@id='One.pl']").text
+        self.assertEqual(exporter._short_service_ref(ref), exporter.playback_reference(channel)[1])
+        self.assertEqual(Path(exporter.EPG_SOURCE_FILE).read_text(), saved)
+        before = Path(exporter.EPG_CHANNEL_FILE).read_bytes()
+        self.assertEqual(exporter.map_playlist_epg(media[1:], "4097"), 0)
+        self.assertEqual(Path(exporter.EPG_CHANNEL_FILE).read_bytes(), before)
+
+    def test_full_epg_mapping_uses_player_ids(self):
+        channel = {"title": "TV", "epg_id": "TV.pl", "url": "https://example.test/live/1.ts"}
+        with mock.patch.object(exporter, "_link_picon_for_channel", return_value=False):
+            exporter.export_bouquets([channel], "Group", service_type="5002", include_epg_picons=True)
+        ref = ET.parse(exporter.EPG_CHANNEL_FILE).find("channel[@id='TV.pl']").text
+        self.assertEqual(ref, exporter.playback_reference(channel, "5002")[1] + ":http%3a//iptv.invalid/")
 
     def test_invalid_playlist_does_not_leave_empty_bouquet(self):
         with self.assertRaisesRegex(Exception, "No channels exported"):

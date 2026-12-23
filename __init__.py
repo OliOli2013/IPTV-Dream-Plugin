@@ -17,7 +17,7 @@ def _read_version():
                     return v
     except Exception:
         pass
-    return "9.0.0"
+    return "9.0.1"
 
 __version__ = _read_version()
 __author__ = "IPTV Dream Team"

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -27,6 +28,10 @@ class InstallerTransactionTests(unittest.TestCase):
         source = source.replace("/tmp/", str(self.root) + "/").replace(target, str(self.dst))
         self.script.write_text(source, encoding="utf-8")
         self.mock("wget", 'exec /bin/cp "$FIXTURE" "$3"')
+        # No package or network operations on the test host.
+        self.mock("opkg", "exit 90")
+        self.mock("unzip", "exit 90")
+        self.mock("python3", 'if [ "$1" = "-c" ]; then exit 0; fi\nexec "$PYTHON" "$@"')
         self.mock("sync", "exit 0")
         self.mock("init", "exit 1")
         self.fixture = self.root / "main.zip"
@@ -39,7 +44,7 @@ class InstallerTransactionTests(unittest.TestCase):
 
     def install(self):
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   FIXTURE=str(self.fixture))
+                   FIXTURE=str(self.fixture), PYTHON=sys.executable)
         return subprocess.run(["sh", str(self.script), "--no-restart"], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -95,3 +100,27 @@ class InstallerTransactionTests(unittest.TestCase):
     def test_failed_validation_after_switch(self):
         self.mock("mv", '/bin/mv "$@"\ncase "$1" in */new) echo "broken(" > "$2/plugin.py" ;; esac')
         self.assert_restored()
+
+    def test_preinstalled_but_broken_module_is_not_reinstalled(self):
+        for status in ("install user installed", "install ok installed"):
+            with self.subTest(status=status):
+                self.mock("python3", "exit 1")
+                self.mock("opkg", 'test "$1" = status || exit 80\necho "Status: %s"' % status)
+                result = self.install()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("python3-requests jest zainstalowany", result.stderr)
+                self.assertEqual((self.dst / "previous").read_text(), "intact")
+
+    def test_missing_dependency_is_installed_before_switch(self):
+        self.mock("python3", (
+            'if [ "$1" = "-c" ]; then\n'
+            '  [ "$2" != "import requests" ] || test -e installed\n'
+            '  exit 0\n'
+            'fi\nexec "$PYTHON" "$@"'))
+        self.mock("opkg", (
+            'test "$2" = python3-requests\n'
+            'if [ "$1" = status ]; then exit 0; fi\n'
+            'test "$1" = install && touch installed'))
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "installed").exists())

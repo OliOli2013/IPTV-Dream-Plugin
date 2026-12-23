@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-IPTV Dream v9.0.0 - szybki, bezpieczny eksport bukietów + EPG/Picon.
+IPTV Dream v9.0.1 - szybki, bezpieczny eksport bukietów + EPG/Picon.
 
 Wersja przebudowana pod mechanizmy zgodne z TvMad:
 - normalizacja nazw kanałów i aliasy picon,
@@ -16,7 +16,7 @@ import zlib
 import shutil
 import hashlib
 import urllib.parse
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 try:
     from enigma import eDVBDB
@@ -385,10 +385,40 @@ def _is_adult_channel(title, group=""):
     return any(x in hay for x in ('xxx', 'adult', '18+', '+18', 'porn', 'porno', 'erotic', 'sex'))
 
 
-def _is_vod_like(title, group="", url=""):
-    hay = (title + ' ' + group + ' ' + url).lower()
-    # VOD/series exports can be massive; they normally do not need live EPGImport mappings.
-    return any(x in hay for x in ('vod', 'movie', 'movies', 'film', 'films', 'series', 'serial', 'seriale', '/movie/', '/series/'))
+def _live_mapping(channel, ref_prefix, title):
+    # A live film channel or a group named "Filmy" is still a TV channel.
+    if channel.get('is_vod') or channel.get('type') in ('movie', 'series', 'vod'):
+        return None
+    path = urllib.parse.urlsplit(_safe_text(channel.get('url'))).path.lower()
+    if '/movie/' in path or '/series/' in path:
+        return None
+    return {'ref': ref_prefix, 'name': title, 'group': channel.get('group', ''),
+            'tvg': channel.get('epg_id') or channel.get('tvg-id') or channel.get('tvg_id') or ''}
+
+
+def _epg_reference(ref):
+    # OpenPLi EPGImport identifies IPTV by the encoded URL marker. Use its
+    # documented placeholder format without copying a private streaming URL.
+    short = _short_service_ref(ref)
+    if short.startswith(('4097:', '5001:', '5002:')):
+        return short + ':http%3a//iptv.invalid/'
+    return short
+
+
+def map_playlist_epg(channels, service_type):
+    """Use exactly the IDs that the player and bouquet exporter generate."""
+    rows = []
+    for channel in channels:
+        try:
+            _, prefix, title = playback_reference(channel, service_type)
+            item = _live_mapping(channel, prefix, title)
+        except (ValueError, AttributeError, TypeError):
+            continue
+        if item:
+            rows.append(item)
+    if rows and not _write_light_epg_mapping(rows):
+        raise OSError("EPGImport: " + EPG_CHANNEL_FILE)
+    return len(rows)
 
 
 def _epg_id_variants(name, tvg_id="", group=""):
@@ -441,7 +471,8 @@ def _epg_id_variants(name, tvg_id="", group=""):
     # Usuń śmieci i ogranicz liczbę wpisów, żeby plik EPGImport nie rósł absurdalnie.
     out = []
     seen = set()
-    for x in ids:
+    # Never discard the explicit XMLTV ID when truncating generated aliases.
+    for x in [tvg_id, name] + sorted(ids):
         x = _safe_text(x).strip()
         if not x or len(x) > 160:
             continue
@@ -524,8 +555,10 @@ def add_to_bouquets_index(bq_filename):
 
 
 def _write_epg_sources():
-    """Create/refresh IPTV Dream EPGImport source file without touching user channel mappings."""
+    """Create initial sources once. Preserve selections and custom URLs on export."""
     try:
+        if os.path.isfile(EPG_SOURCE_FILE) and os.path.getsize(EPG_SOURCE_FILE):
+            return True
         _ensure_dir(EPG_DIR)
         # Główne źródła podobne do starszych wersji, ale rozszerzone o DE/ES/AR.
         sources = [
@@ -572,14 +605,14 @@ def _write_light_epg_mapping(mapping):
         with open(tmp, 'w', encoding='utf-8') as f:
             f.write('<?xml version="1.0" encoding="utf-8"?>\n<channels>\n')
             for entry in mapping or []:
-                ref = _safe_text(entry.get('ref')).strip()
+                ref = _epg_reference(entry.get('ref'))
                 if not ref:
                     continue
                 name = _safe_text(entry.get('name')).strip()
                 tvg = _safe_text(entry.get('tvg')).strip()
                 ids = []
                 for xid in (tvg, name, re.sub(r'\s+', '', name), re.sub(r'\s+', '', name).lower() + '.pl' if name else ''):
-                    xid = _safe_text(xid).strip()
+                    xid = _single_line(xid)
                     if xid and xid not in ids and len(xid) <= 160:
                         ids.append(xid)
                 for xid in ids[:4]:
@@ -587,11 +620,10 @@ def _write_light_epg_mapping(mapping):
                     if key in seen:
                         continue
                     seen.add(key)
-                    f.write('  <channel id="%s">%s</channel>\n' % (escape(xid), escape(ref)))
+                    f.write('  <channel id=%s>%s</channel>\n' % (quoteattr(xid), escape(ref)))
             f.write('</channels>\n')
         os.replace(tmp, EPG_CHANNEL_FILE)
-        _write_epg_sources()
-        return True
+        return _write_epg_sources()
     except Exception as e:
         print('[IPTVDream] Lightweight EPG map error: %s' % e)
         return False
@@ -613,20 +645,21 @@ def create_epg_xml(mapping):
                     group = entry.get('group') if isinstance(entry, dict) else (entry[3] if len(entry) > 3 else '')
                 except Exception:
                     continue
-                for r in _service_ref_import_variants(ref):
-                    for xid in _epg_id_variants(name, tvg, group):
-                        key = r + '|' + xid
-                        if key in visited:
-                            continue
-                        visited.add(key)
-                        f.write('  <channel id="%s">%s</channel>\n' % (escape(xid), escape(r)))
+                r = _epg_reference(ref)
+                if not r:
+                    continue
+                for xid in _epg_id_variants(name, tvg, group):
+                    key = r + '|' + xid
+                    if key in visited:
+                        continue
+                    visited.add(key)
+                    f.write('  <channel id=%s>%s</channel>\n' % (quoteattr(_single_line(xid)), escape(r)))
             f.write('</channels>\n')
         try:
             os.replace(tmp, EPG_CHANNEL_FILE)
         except Exception:
             os.rename(tmp, EPG_CHANNEL_FILE)
-        _write_epg_sources()
-        return True
+        return _write_epg_sources()
     except Exception as e:
         print('[IPTVDream] Błąd EPG XML: %s' % e)
         return False
@@ -687,15 +720,9 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
             for ch in chans:
                 try:
                     reference, ref_prefix, title = playback_reference(ch, service_type)
-                    url = ch.get("url", "")
-                    tvg_id = (ch.get("epg_id") or ch.get("tvg-id") or ch.get("tvg_id") or "")
-                    if not _is_vod_like(title, grp, url):
-                        group_epg_mapping.append({
-                            'ref': ref_prefix,
-                            'name': title,
-                            'tvg': tvg_id,
-                            'group': grp
-                        })
+                    entry = _live_mapping(ch, ref_prefix, title)
+                    if entry:
+                        group_epg_mapping.append(entry)
                     lines.append("#SERVICE " + reference)
                     lines.append("#DESCRIPTION %s" % title)
                     written_in_group += 1
@@ -761,17 +788,16 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
                     title = sanit_title(ch.get("title") or ch.get("name") or "No Name")
                     tvg_id = (ch.get("epg_id") or ch.get("tvg-id") or ch.get("tvg_id") or ch.get("tvg-name") or ch.get("tvg_name") or "")
                     logo = (ch.get("logo") or ch.get("tvg-logo") or ch.get("tvg_logo") or "")
-                    sid = _stable_sid(url, title)
-                    sid_hex = "%X" % sid
-                    refs = ["%s:0:1:%s:0:0:0:0:0:0" % (t, sid_hex) for t in (service_type, "4097", "5002", "1")]
-                    grp = ch.get("group", "Main")
-                    if not _is_vod_like(title, grp, url):
-                        for r in refs:
-                            epg_mapping.append({'ref': r, 'name': title, 'tvg': tvg_id, 'group': grp})
+                    _, prefix, title = playback_reference(ch, service_type)
+                    refs = _service_ref_import_variants(prefix)
+                    entry = _live_mapping(ch, prefix, title)
+                    if entry:
+                        epg_mapping.append(entry)
                     picon_tasks.append((title, tvg_id, refs, logo))
                 except Exception:
                     pass
-            create_epg_xml(epg_mapping[:20000])
+            if epg_mapping:
+                create_epg_xml(epg_mapping[:20000])
             linked = 0
             for title, tvg_id, refs, logo in picon_tasks[:20000]:
                 try:

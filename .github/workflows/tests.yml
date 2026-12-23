@@ -1,4 +1,4 @@
-name: Tests
+name: Test and publish IPTV Dream
 
 on:
   push:
@@ -10,15 +10,87 @@ permissions:
 jobs:
   regression-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
       - run: python -m pip install requests
       - run: python -m unittest discover -s tests -v
       - run: python tests/receiver_smoke.py
       - run: python -m compileall -q .
-      - run: sh -n installer.sh
-      - run: python build_packages.py
-      - run: dpkg-deb --info release/*.deb
+      - run: sh -n installer.sh && sh -n packaging/postinst
+      - name: Check both receiver packages against the current source
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "IPTV Dream $version " RELEASE_TITLE.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          output="$RUNNER_TEMP/verified"
+          mkdir -p "$output"
+          python build_packages.py "$RUNNER_TEMP/rebuilt"
+          for ext in ipk deb; do
+            name="enigma2-plugin-extensions-iptvdream_${version}_all.$ext"
+            test "$(dpkg-deb -f "$name" Version)" = "$version"
+            test "$(dpkg-deb -f "$name" Package)" = enigma2-plugin-extensions-iptvdream
+            test "$(dpkg-deb -f "$name" Architecture)" = all
+            dpkg-deb -R "$name" "$RUNNER_TEMP/committed-$ext"
+            dpkg-deb -R "$RUNNER_TEMP/rebuilt/$name" "$RUNNER_TEMP/rebuilt-$ext"
+            diff -qr "$RUNNER_TEMP/committed-$ext" "$RUNNER_TEMP/rebuilt-$ext"
+            test -x "$RUNNER_TEMP/committed-$ext/DEBIAN/postinst"
+            IPTVDREAM_TEST_ROOT="$RUNNER_TEMP/committed-$ext/usr/lib/enigma2/python/Plugins/Extensions/IPTVDream" python tests/receiver_smoke.py
+            cp "$name" "$output/"
+          done
+          cp VERSION RELEASE_TITLE.txt RELEASE_BODY_PL.md SHA256SUMS.txt "$output/"
+          cd "$output"
+          sha256sum --strict -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
+        with:
+          name: verified
+          path: ${{ runner.temp }}/verified/*
+          if-no-files-found: error
+
+  publish:
+    needs: regression-tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified
+      - name: Publish new version without overwriting existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum --strict -c SHA256SUMS.txt
+          files=(enigma2-plugin-extensions-iptvdream_"${version}"_all.{ipk,deb} SHA256SUMS.txt)
+          if gh release view "$version" > /dev/null 2>&1; then
+            gh release download "$version" --dir existing
+            for file in "${files[@]}"; do cmp "$file" "existing/$file"; done
+            exit 0
+          fi
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if gh api "repos/$GH_REPO/git/ref/tags/$version" --silent 2>/dev/null; then
+            echo "Tag $version exists without a published release." >&2
+            exit 1
+          fi
+          gh release create "$version" --target "$GITHUB_SHA" --title "$(cat RELEASE_TITLE.txt)" --notes-file RELEASE_BODY_PL.md "${files[@]}"
+          gh release download "$version" --dir published
+          for file in "${files[@]}"; do cmp "$file" "published/$file"; done

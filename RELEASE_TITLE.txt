@@ -1,1 +1,1 @@
-IPTV Dream 9.0.0 — AIO Hub Enigma 2, odtwarzacz LIVE/VOD i poprawki stabilności
+IPTV Dream 9.0.1 — OpenPLi 10.0 i EPGImport

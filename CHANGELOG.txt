@@ -1,3 +1,11 @@
+9.0.1 — 2026-12-23
+- OpenPLi 10.0. Natywna skórka odtwarzacza po inicjalizacji ekranu.
+- Instalator sprawdza zależności i obsługuje oba stany zainstalowanych pakietów OPKG. Do rozpakowania używa Pythona.
+- Poprawione mapy EPGImport dla 4097 i 5002. Własne źródła są zachowane przy eksporcie.
+- Funkcja „Instaluj EPG + przypisz” zapisuje mapę kanałów LIVE z bieżącej listy.
+- Pełna mapa zachowuje tvg-id także przy wielu aliasach. Nazwa „Film” nie wyklucza już kanału LIVE.
+- Testy IPK, DEB, menu, instalacji, odtwarzacza i eksportu XML.
+
 9.0.0 — 2026-11-22
 - Intro IPTV Dream / AIO Hub Enigma 2, lokalne, pomijane i wyłączane.
 - Przeglądarka i natywny odtwarzacz LIVE/VOD, wyszukiwanie, filtry, stronicowanie i ostatnie pozycje.

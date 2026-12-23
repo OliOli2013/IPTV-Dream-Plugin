@@ -141,6 +141,14 @@ class PlaylistV9Tests(unittest.TestCase):
             self.loader.session.close()
         self.directory.cleanup()
 
+    def test_live_movies_channel_is_not_removed_as_vod(self):
+        playlist = ('#EXTM3U\n#EXTINF:-1 tvg-id="Film.one" group-title="Film",Film One\n'
+                    'https://example.test/live/a.ts\n#EXTINF:-1,Film Two\n'
+                    'https://example.test/movie/a.mp4\n')
+        live = self.loader.parse_m3u_content(playlist, content_filter='live')
+        self.assertEqual([item["epg_id"] for item in live], ["Film.one"])
+        self.assertEqual(len(self.loader.parse_m3u_content(playlist, content_filter='vod')), 1)
+
     def test_extvlcopt_headers_are_preserved_in_player_and_export(self):
         channels = self.loader.parse_m3u_content('#EXTM3U\n#EXTINF:-1,Test\n#EXTVLCOPT:http-user-agent=My Player\n#EXTVLCOPT:http-referrer=https://example.test/\nhttps://cdn.test/1.ts\n')
         reference, _prefix, title = exporter.playback_reference(channels[0])

@@ -39,7 +39,7 @@ except Exception:
 
 # lokalne moduły
 from .file_pick import M3UFilePick
-from .export_v2 import export_bouquets, _atomic_write
+from .export_v2 import export_bouquets, _atomic_write, map_playlist_epg
 from .tools.lang import _, SUPPORTED_LANGS, LANGUAGE_NAMES, normalize_lang
 from .tools.net import http_get
 from .tools.logger import get_logger, mask_sensitive
@@ -54,7 +54,6 @@ from .tools.mac_portal import load_mac_json, save_mac_json, add_mac_portal, clea
 from .tools.mac_portal import _parse_json_flexible as parse_json_flexible_mac
 from .tools.mac_portal import parse_mac_playlist
 from .tools.picon_manager_v6 import PiconManager
-from .tools.epg_manager_v6 import EPGManager
 from .tools.xtream_one_window_fixed import XtreamWindow  # alias w pliku
 
 from .core.playlist_loader import PlaylistLoader
@@ -75,7 +74,7 @@ def _read_version():
                     return v
     except Exception:
         pass
-    return "9.0.0"
+    return "9.0.1"
 
 PLUGIN_VERSION = _read_version()
 CONFIG_FILE = "/etc/enigma2/iptvdream_v6_config.json"
@@ -447,7 +446,7 @@ class IPTVDreamV6(Screen):
     # AIO Panel-inspired native Enigma2 layout. It uses only built-in fonts and
     # widgets to keep compatibility across OpenATV/OpenPLi/OpenHDF/OpenViX skins.
     skin = """
-    <screen name="IPTVDreamV6" position="center,center" size="1200,680" title="IPTV Dream v9.0.0">
+    <screen name="IPTVDreamV6" position="center,center" size="1200,680" title="IPTV Dream v9.0.1">
         <eLabel position="0,0" size="1200,680" backgroundColor="#06111d" zPosition="-10" />
 
         <!-- Header: clean, centred, no e-mail/social clutter -->
@@ -618,7 +617,6 @@ class IPTVDreamV6(Screen):
                 self.picons.picon_dir = saved_picon_dir
         except Exception:
             pass
-        self.epg_manager = EPGManager()
 
         # timeout watchdog (wydłużony w LOAD_TIMEOUT_MS)
         self.loading_timer = None
@@ -1976,8 +1974,7 @@ class IPTVDreamV6(Screen):
         return
 
     def installEpgAndMap(self):
-        # w tej paczce: instalacja źródeł EPG; mapowanie (jeśli potrzeba) pozostaje w module EPGManager
-        self.forceInstallEPG()
+        self.forceInstallEPG(map_channels=True)
 
     def refreshLastSource(self):
         src = self.cfg.get("last_source")
@@ -2002,8 +1999,10 @@ class IPTVDreamV6(Screen):
 
     # ---------- EPG / Update / Settings ----------
 
-    def forceInstallEPG(self):
+    def forceInstallEPG(self, map_channels=False):
         custom_url = self.cfg.get(EPG_URL_KEY)
+        channels = self.current_playlist if map_channels else None
+        service_type, lang = str(self.service_type), self.lang
         if not self.startLoading("EPG ...", cancellable=False):
             return
 
@@ -2012,7 +2011,18 @@ class IPTVDreamV6(Screen):
             ok, message = result if not error else (False, error)
             self.session.open(MessageBox, mask_sensitive(message), MessageBox.TYPE_INFO if ok else MessageBox.TYPE_ERROR)
 
-        self._tasks.run(lambda: install_epg_sources(custom_url=custom_url), done)
+        def install():
+            ok, message = install_epg_sources(custom_url=custom_url)
+            if ok and channels:
+                count = map_playlist_epg(channels, service_type)
+                message += ("\nKanały LIVE w mapie EPGImport: %d" if lang == "pl" else
+                            "\nLive channels in EPGImport map: %d") % count
+            if ok and not os.path.isdir("/usr/lib/enigma2/python/Plugins/Extensions/EPGImport"):
+                message += ("\nDoinstaluj EPGImport z menu wtyczek tunera." if lang == "pl" else
+                            "\nInstall EPGImport from the receiver's plugin menu.")
+            return ok, message
+
+        self._tasks.run(install, done)
 
     def checkUpdates(self):
         if not self.startLoading(_("Sprawdzanie aktualizacji ...", self.lang)):

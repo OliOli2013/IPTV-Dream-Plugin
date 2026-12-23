@@ -1,6 +1,8 @@
 """Exercise real screen classes with strict UI-thread stubs, without a tuner."""
 import importlib
 import json
+import os
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import queue
 import sys
@@ -8,7 +10,7 @@ import tempfile
 import threading
 import types
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("IPTVDREAM_TEST_ROOT", Path(__file__).resolve().parent.parent)).resolve()
 OWNER = threading.get_ident()
 CALLS = queue.Queue()
 
@@ -75,6 +77,8 @@ class Widget:
 class Screen(dict):
     def __init__(self, session, *args, **kwargs):
         dict.__init__(self)
+        # OpenPLi 10 Screen.__init__ always resets this to the subclass.
+        self.skinName = self.__class__.__name__
         self.session = session
         self.onLayoutFinish, self.onClose, self.onFirstExecBegin = [], [], []
         self.closed_result = None
@@ -173,13 +177,24 @@ with tempfile.TemporaryDirectory() as directory:
     Path(dream.CONFIG_FILE).write_text(json.dumps({'language': 'pl', 'log_file': str(directory / 'test.log')}))
     dream.get_lan_ip = lambda: '192.0.2.1'
     dream.PiconManager = lambda: types.SimpleNamespace(picon_dir=str(directory / 'picon'))
-    dream.EPGManager = lambda: None
     dream.PlaylistLoader.__init__.__globals__['DEFAULT_CONFIG'] = dream.CONFIG_FILE
     dream.PlaylistLoader.__init__.__globals__['CACHE_DIR'] = str(directory / 'cache')
     for name in ('FavoritesManager', 'StatisticsManager', 'HistoryManager'):
         manager = getattr(dream, name)
         setattr(dream, name, lambda manager=manager: manager(str(directory / (manager.__name__ + '.json'))))
     session = Session()
+    plugin = importlib.import_module('IPTVDream.plugin')
+    descriptor = plugin.Plugins(path=str(ROOT))
+    assert descriptor.kwargs["where"] == PluginDescriptor.WHERE_PLUGINMENU
+    assert (ROOT / 'VERSION').read_text().strip() in descriptor.kwargs["name"]
+    storage = importlib.import_module("IPTVDream.tools.storage")
+    read_json = storage.read_json
+    storage.read_json = lambda path, default: {"intro_enabled": False}
+    try:
+        descriptor.kwargs["fnc"](session)
+    finally:
+        storage.read_json = read_json
+    assert session.opened[-1][0] is dream.IPTVDreamMain
     main = dream.IPTVDreamMain(session)
     main.recent_media.path = str(directory / 'recent.json')
     for callback in main.onLayoutFinish:
@@ -197,6 +212,18 @@ with tempfile.TemporaryDirectory() as directory:
     pump(main)
     assert len(main.current_playlist) == 1
     assert main['menu_list'].list[0][1] == 'media'
+    epg_dir = directory / "epgimport"
+    exporter = importlib.import_module("IPTVDream.export_v2")
+    epg = importlib.import_module("IPTVDream.tools.epg_picon")
+    epg.EPG_DIR = exporter.EPG_DIR = str(epg_dir)
+    epg.CHANNEL_FILE = exporter.EPG_CHANNEL_FILE = str(epg_dir / "iptvdream.channels.xml")
+    epg.SOURCE_FILE = exporter.EPG_SOURCE_FILE = str(epg_dir / "iptvdream.sources.xml")
+    main.cfg["epg_url"] = "https://example.test/epg?a=u&b=x"
+    main.installEpgAndMap()
+    pump(main)
+    assert session.opened[-1][1][-1] == MessageBox.TYPE_INFO
+    assert "%3a//" in ET.parse(epg.CHANNEL_FILE).find("channel").text
+    assert main.cfg["epg_url"] in [u.text for u in ET.parse(epg.SOURCE_FILE).iter("url")]
 
     parse_threads = []
     actual_parse = main.loader.parse_m3u_content
@@ -226,6 +253,7 @@ with tempfile.TemporaryDirectory() as directory:
             pass
     assert player.player_options(ATVPlayer) == {'fromMovieSelection': False}
     assert player.player_options(PLiPlayer) == {}
+    assert player.DreamMoviePlayer(session, ServiceReference("4097:")).skinName == "MoviePlayer"
     main.addMediaFavorite(main.current_playlist[0])
     assert main.favorites.get_favorites_in_group('IPTV Dream')
 

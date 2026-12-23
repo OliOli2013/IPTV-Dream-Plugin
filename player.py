@@ -15,8 +15,10 @@ def player_options(player_class):
 
 class DreamMoviePlayer(MoviePlayer):
     def __init__(self, session, service):
-        self.skinName = "MoviePlayer"
         MoviePlayer.__init__(self, session, service, **player_options(MoviePlayer))
+        # OpenPLi Screen.__init__ sets the subclass name even if the caller set
+        # skinName earlier. Use the actual native skin when readSkin runs.
+        self.skinName = "MoviePlayer"
 
     def handleLeave(self, *args):
         self.close()
