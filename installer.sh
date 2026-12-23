@@ -13,7 +13,12 @@ GITHUB_REF="${GITHUB_REF:-main}"          # branch lub tag (np. main albo v6.0.4
 PLUGIN_DST="/usr/lib/enigma2/python/Plugins/Extensions/IPTVDream"
 
 # Katalog tymczasowy
-TMP_BASE="/tmp/iptvdream_install.$$"
+TMP_BASE=""
+WORK=""
+BACKUP=""
+COMMITTED=0
+LOCK="/tmp/iptvdream_install.lock"
+LOCKED=0
 
 # Restart GUI domyślnie TAK; wyłącz opcją --no-restart
 RESTART_GUI=1
@@ -38,15 +43,36 @@ EOF
 log() { echo ">>> $*"; }
 
 die() {
-  echo "BŁĄD: $*"
-  if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
-    echo ">>> Przywracanie poprzedniej wersji..."
-    rm -rf "$PLUGIN_DST" 2>/dev/null
-    cp -a "$BACKUP" "$PLUGIN_DST" 2>/dev/null || true
-  fi
-  rm -rf "$TMP_BASE" 2>/dev/null
+  echo "BŁĄD: $*" >&2
   exit 1
 }
+
+cleanup() {
+  trap '' HUP INT TERM
+  if [ "$COMMITTED" != 1 ]; then
+    if [ -n "$WORK" ] && [ -d "$WORK/old" ]; then
+      # Keep the original in place on every error before the switch.
+      # If switching back fails, leave it available for manual recovery.
+      log "Przywracanie poprzedniej wersji..."
+      if [ -e "$PLUGIN_DST" ]; then
+        mv "$PLUGIN_DST" "$WORK/failed" || WORK=""
+      fi
+      if [ -n "$WORK" ]; then
+        mv "$WORK/old" "$PLUGIN_DST" || WORK=""
+      fi
+      if [ -z "$WORK" ]; then
+        echo "BŁĄD: Przywróć ręcznie kopię z $BACKUP" >&2
+        BACKUP=""
+      fi
+    fi
+    [ -z "$BACKUP" ] || rm -rf "$BACKUP"
+  fi
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  [ -z "$TMP_BASE" ] || rm -rf "$TMP_BASE"
+  [ "$LOCKED" != 1 ] || rmdir "$LOCK"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "Brak programu: $1"
@@ -132,7 +158,8 @@ need_cmd rm
 need_cmd mkdir
 need_cmd find
 need_cmd head
-need_cmd date
+need_cmd mktemp
+need_cmd mv
 need_cmd sync
 need_cmd sleep
 need_cmd python3
@@ -140,7 +167,9 @@ if [ "$RESTART_GUI" -eq 1 ]; then
   need_cmd init
 fi
 
-mkdir -p "$TMP_BASE" || die "Nie mogę utworzyć katalogu tymczasowego: $TMP_BASE"
+mkdir "$LOCK" || die "Nie można założyć blokady. Sprawdź, czy instalator IPTV Dream już działa."
+LOCKED=1
+TMP_BASE=$(mktemp -d /tmp/iptvdream_install.XXXXXX) || die "Nie mogę utworzyć katalogu tymczasowego."
 
 # ZIP URL (branch lub tag)
 ZIP_URL_HEADS="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/archive/refs/heads/${GITHUB_REF}.zip"
@@ -189,69 +218,30 @@ validate_python_tree "$SRC_DIR" || die "Walidacja pobranych źródeł nie powiod
 find "$SRC_DIR" -type d -name "__pycache__" -prune -exec rm -rf {} \; 2>/dev/null
 
 log "Przygotowanie czystego runtime..."
-STAGED_RUNTIME="$TMP_BASE/runtime"
-python3 "$SRC_DIR/tools/runtime_package.py" "$SRC_DIR" "$STAGED_RUNTIME" || die "Nie można przygotować plików wtyczki."
-validate_python_tree "$STAGED_RUNTIME" || die "Błąd walidacji runtime."
-SRC_DIR="$STAGED_RUNTIME"
-
-BACKUP=""
-log "Backup poprzedniej wersji (jeśli istnieje)..."
-if [ -d "$PLUGIN_DST" ]; then
-  BACKUP="/tmp/IPTVDream_backup_$(date +%Y%m%d_%H%M%S)"
-  cp -a "$PLUGIN_DST" "$BACKUP" || die "Nie mogę wykonać kopii: $BACKUP"
-  echo "    OK: $BACKUP"
+PARENT=${PLUGIN_DST%/*}
+mkdir -p "$PARENT" || die "Nie mogę utworzyć katalogu wtyczek."
+if [ -L "$PLUGIN_DST" ] || { [ -e "$PLUGIN_DST" ] && [ ! -d "$PLUGIN_DST" ]; }; then
+  die "Katalog wtyczki jest dowiązaniem lub plikiem. Instalacja przerwana."
 fi
+WORK=$(mktemp -d "$PARENT/.IPTVDream.XXXXXX") || die "Nie mogę przygotować nowej wersji."
+STAGED_RUNTIME="$WORK/new"
+python3 "$SRC_DIR/tools/runtime_package.py" "$SRC_DIR" "$STAGED_RUNTIME" || die "Nie można przygotować plików wtyczki."
+for REQUIRED in plugin.py dream_v6.py core/playlist_loader.py; do
+  [ -f "$STAGED_RUNTIME/$REQUIRED" ] || die "Brak pliku $REQUIRED w przygotowanej wersji."
+done
+validate_python_tree "$STAGED_RUNTIME" || die "Błąd walidacji runtime."
+find "$STAGED_RUNTIME" -type f \( -name "*.py" -o -name "*.sh" \) -exec chmod 755 {} \;
 
-log "Czysta instalacja (usuwanie starej wersji)..."
-rm -rf "$PLUGIN_DST" || die "Nie mogę usunąć starego katalogu wtyczki."
-
-log "Kopiowanie nowej wersji do: $PLUGIN_DST"
-mkdir -p "$PLUGIN_DST" || die "Nie mogę utworzyć katalogu docelowego."
-
-# Kopiuj zawartość źródła do katalogu wtyczki.
-# W repo "płaskim" pominie to śmieci typu .github (jeśli byłyby w ZIP), ale GitHub ZIP i tak ich nie daje zwykle.
-cp -a "$SRC_DIR"/* "$PLUGIN_DST"/ || die "Błąd kopiowania plików wtyczki."
-
-# Usuń artefakty repozytorium i historyczne duplikaty, których runtime nie używa.
-rm -f \
-  "$PLUGIN_DST/dream.py" "$PLUGIN_DST/dream_v2.py" "$PLUGIN_DST/export.py" \
-  "$PLUGIN_DST/test_plugin.py" "$PLUGIN_DST"/*.ipk "$PLUGIN_DST"/*.deb 2>/dev/null
-rm -f \
-  "$PLUGIN_DST/tools/epg_picon_fixed.py" "$PLUGIN_DST/tools/mac_portal_v6.py" \
-  "$PLUGIN_DST/tools/picon_manager.py" "$PLUGIN_DST/tools/xtream_one_window.py" \
-  "$PLUGIN_DST/tools/vkb_input.py" "$PLUGIN_DST/pic/iptvdream_mark.png" 2>/dev/null
-
-# Pliki potrzebne tylko na GitHubie / w release nie powinny trafiać do runtime tunera.
-rm -f \
-  "$PLUGIN_DST/GITHUB_REPLACE_INSTRUCTIONS.txt" "$PLUGIN_DST/FILES_TO_DELETE_GITHUB.txt" \
-  "$PLUGIN_DST"/CHANGED_FILES_*.txt "$PLUGIN_DST/RELEASE_TITLE.txt" \
-  "$PLUGIN_DST/RELEASE_BODY_PL.md" "$PLUGIN_DST/RELEASE_BODY_EN.md" \
-  "$PLUGIN_DST/SHA256SUMS.txt" "$PLUGIN_DST/build_ipk.sh" \
-  "$PLUGIN_DST"/AUDIT_*.md "$PLUGIN_DST"/GITHUB_UPLOAD_*.txt \
-  "$PLUGIN_DST"/*.patch 2>/dev/null
-rm -rf "$PLUGIN_DST/.github" "$PLUGIN_DST/screenshots" "$PLUGIN_DST/release" "$PLUGIN_DST/docs" \
-  "$PLUGIN_DST/tests" "$PLUGIN_DST/packaging" 2>/dev/null
-
-# Walidacja: wymagane pliki + składnia Pythona przed restartem GUI.
-[ -f "$PLUGIN_DST/plugin.py" ] || die "Po instalacji brakuje $PLUGIN_DST/plugin.py (błędne źródła lub struktura)."
-[ -f "$PLUGIN_DST/dream_v6.py" ] || die "Po instalacji brakuje dream_v6.py."
-[ -f "$PLUGIN_DST/core/playlist_loader.py" ] || die "Po instalacji brakuje core/playlist_loader.py."
+if [ -d "$PLUGIN_DST" ]; then
+  log "Tworzenie kopii poprzedniej wersji..."
+  BACKUP=$(mktemp -d /tmp/IPTVDream_backup_XXXXXX) || die "Nie mogę utworzyć katalogu kopii."
+  cp -a "$PLUGIN_DST/." "$BACKUP/" || die "Nie mogę wykonać pełnej kopii. Sprawdź wolne miejsce w /tmp."
+  mv "$PLUGIN_DST" "$WORK/old" || die "Nie mogę przenieść wcześniejszej wersji."
+fi
+mv "$STAGED_RUNTIME" "$PLUGIN_DST" || die "Nie mogę włączyć nowej wersji."
 validate_python_tree "$PLUGIN_DST" || die "Walidacja składni Python po instalacji nie powiodła się."
+COMMITTED=1
 
-log "Czyszczenie cache Pythona..."
-rm -rf \
-  "$PLUGIN_DST/__pycache__" \
-  "$PLUGIN_DST/core/__pycache__" \
-  "$PLUGIN_DST/tools/__pycache__" 2>/dev/null
-
-log "Ustawianie uprawnień..."
-find "$PLUGIN_DST" -type f -name "*.py" -exec chmod 755 {} \; 2>/dev/null
-find "$PLUGIN_DST" -type f -name "*.sh" -exec chmod 755 {} \; 2>/dev/null
-find "$PLUGIN_DST" -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" \) -exec chmod 644 {} \; 2>/dev/null
-find "$PLUGIN_DST" -type f \( -name "*.txt" -o -name "*.md" -o -name "VERSION" \) -exec chmod 644 {} \; 2>/dev/null
-
-log "Sprzątanie plików tymczasowych..."
-rm -rf "$TMP_BASE" 2>/dev/null
 if [ -n "$BACKUP" ] && [ -d "$BACKUP" ]; then
   log "Zachowano kopię poprzedniej wersji: $BACKUP"
 fi
