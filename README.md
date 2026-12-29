@@ -1,8 +1,26 @@
-# IPTV Dream 9.0.1
+# IPTV Dream 9.1.0
 
-[Wydanie 9.0.1 · 23.12.2026](https://aio-iptv-projekt.pages.dev/plugin-iptv-dream) · [Archiwum dokumentacji](docs/archive/README.md)
+[Wydanie 9.1.0 · 29.12.2026](https://aio-iptv-projekt.pages.dev/plugin-iptv-dream) · [Archiwum dokumentacji](docs/archive/README.md)
 
 Wtyczka IPTV dla Enigma2 z Pythonem 3. M3U/M3U8, Xtream i MAC/Stalker, eksport bukietów, EPGImport, pikony i WebIF.
+
+## Telewizja światowa
+
+Z menu głównego wybierz **Telewizja światowa**. Wybierz **Kraj**, **Język** albo **Kategoria**, a potem konkretną listę. Polska i język polski są na początku. Dłuższe listy dzielą się na krótkie zakresy alfabetyczne.
+
+| Przycisk | Co robi w telewizji światowej |
+|---|---|
+| OK | Odtwarza kanał |
+| Zielony | Wyszukuje po nazwie lub grupie |
+| Niebieski | Dodaje bieżący kanał do ulubionych IPTV Dream |
+| Żółty | Zaznacza kanał lub usuwa zaznaczenie. Wybór pozostaje po zmianie strony i wyszukiwaniu |
+| MENU | Po potwierdzeniu zapisuje zaznaczone kanały jako oddzielny bukiet |
+| Lewo / prawo | Zmienia stronę |
+| EXIT | Wraca bez eksportu |
+
+Poprzednia lista dostawcy, jej adres do odświeżania i mapa EPGImport pozostają na miejscu. Ponowny eksport z tej samej kategorii, kraju lub języka zastępuje wcześniejszy wybór po potwierdzeniu. Wtyczka chroni bukiety zmodyfikowane ręcznie. Do nowego bukietu dołącza plik `.aio.json` z przypisaniami stacji i wariantów emisji dla Simple IPTV EPG. Nie zapisuje w tym pliku adresów transmisji ani nagłówków.
+
+Katalog pobiera się w tle. Dostępność kanału zależy od nadawcy, kraju odbioru i obsługi formatu przez odtwarzacz. Wtyczka nie dostarcza dostępu do płatnych pakietów.
 
 ## OpenPLi 10.0
 
@@ -38,19 +56,19 @@ Domyślny typ serwisu **4097** korzysta z odtwarzacza image. **5002** wymaga Ser
 
 ## Instalacja
 
-Pobierz [IPK (OPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.0.1/enigma2-plugin-extensions-iptvdream_9.0.1_all.ipk) lub [DEB (DPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.0.1/enigma2-plugin-extensions-iptvdream_9.0.1_all.deb) z oficjalnego wydania i wgraj właściwy plik do `/tmp` tunera.
+Pobierz [IPK (OPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.1.0/enigma2-plugin-extensions-iptvdream_9.1.0_all.ipk) lub [DEB (DPKG)](https://github.com/OliOli2013/IPTV-Dream-Plugin/releases/download/9.1.0/enigma2-plugin-extensions-iptvdream_9.1.0_all.deb) z oficjalnego wydania i wgraj właściwy plik do `/tmp` tunera.
 
 Na OpenPLi 10.0 użyj IPK.
 
 ```sh
 opkg update
-opkg install /tmp/enigma2-plugin-extensions-iptvdream_9.0.1_all.ipk
+opkg install /tmp/enigma2-plugin-extensions-iptvdream_9.1.0_all.ipk
 ```
 
 Dla obrazów z DPKG wybierz DEB.
 
 ```sh
-dpkg -i /tmp/enigma2-plugin-extensions-iptvdream_9.0.1_all.deb
+dpkg -i /tmp/enigma2-plugin-extensions-iptvdream_9.1.0_all.deb
 ```
 
 Następnie zrestartuj GUI z menu odbiornika. Jeżeli system zgłosi brak zależności, doinstaluj je z jego własnego feedu. Nie wymuszaj ignorowania zależności.

@@ -21,10 +21,12 @@ class MediaBrowser(Screen):
     </screen>
     """
 
-    def __init__(self, session, channels, play, favorite, lang="en", title="IPTV Dream"):
+    def __init__(self, session, channels, play, favorite, lang="en", title="IPTV Dream", world=False):
         self.skin = fit_skin(self.skin)
         Screen.__init__(self, session)
         self.channels = channels
+        self.world = world
+        self.marked = set()
         self.play_callback = play
         self.favorite_callback = favorite
         self.lang = lang
@@ -35,9 +37,14 @@ class MediaBrowser(Screen):
         self["details"] = Label("")
         self["keys"] = Label(self.text("OK: odtwarzaj | CZERWONY: wróć | ZIELONY: szukaj | ŻÓŁTY: filtr | NIEBIESKI: ulubione",
                                        "OK: play | RED: back | GREEN: search | YELLOW: filter | BLUE: favorite"))
-        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "DirectionActions", "InfobarChannelSelection"], {
+        if self.world:
+            self["keys"].setText(self.text(
+                "OK Odtwórz   •   Zielony Szukaj   •   Żółty Zaznacz   •   Niebieski Ulubione   •   MENU Eksport",
+                "OK Play   •   Green Search   •   Yellow Mark   •   Blue Favorite   •   MENU Export"))
+        self["actions"] = ActionMap(["OkCancelActions", "ColorActions", "DirectionActions", "InfobarChannelSelection", "MenuActions"], {
             "ok": self.play, "cancel": self.close, "red": self.close,
-            "green": self.search, "yellow": self.cycle_filter, "blue": self.favorite,
+            "green": self.search, "yellow": self.toggle_mark if self.world else self.cycle_filter, "blue": self.favorite,
+            "menu": self.export_marked,
             "left": lambda: self.change_page(-1), "right": lambda: self.change_page(1),
             "up": lambda: self["items"].up(), "down": lambda: self["items"].down(),
             "channelUp": lambda: self.change_page(-1), "channelDown": lambda: self.change_page(1),
@@ -51,16 +58,55 @@ class MediaBrowser(Screen):
     def refresh(self):
         matches = filter_media(self.channels, self.query, self.kind)
         items, self.page, self.pages = page_items(matches, self.page)
-        self["items"].setList([(item.get("title") or item.get("name") or "Stream", item) for item in items])
+        def label_for(item):
+            title = item.get("title") or item.get("name") or "Stream"
+            if self.world:
+                return ("[x] " if item.get("url") in self.marked else "[   ] ") + title
+            return title
+        self["items"].setList([(label_for(item), item) for item in items])
         label = {"all": self.text("Wszystko", "All"), "live": "LIVE", "vod": "VOD / Series"}[self.kind]
         self["status"].setText(self.text("%d pozycji | %s | Strona %d/%d | LEWO/PRAWO: strony | Szukaj: %s",
                                            "%d items | %s | Page %d/%d | LEFT/RIGHT: pages | Search: %s") % (
             len(matches), label, self.page + 1, self.pages, self.query or "-"))
         self.selection_changed()
 
+    def toggle_mark(self):
+        current = self["items"].getCurrent()
+        if not current:
+            return
+        index = self["items"].getSelectedIndex()
+        key = current[1]["url"]
+        if key in self.marked:
+            self.marked.remove(key)
+        else:
+            self.marked.add(key)
+        self.refresh()
+        self["items"].moveToIndex(index)
+        self.selection_changed()
+
+    def export_marked(self):
+        if not self.world:
+            return
+        from Screens.MessageBox import MessageBox
+        if not self.marked:
+            self.session.open(MessageBox, self.text("Zaznacz kanały żółtym przyciskiem.",
+                              "Mark channels with the yellow key."), MessageBox.TYPE_INFO, timeout=4)
+            return
+        prompt = self.text(
+            "Zapisz zaznaczone kanały (%d) w osobnym bukiecie? Poprzedni wybór z tej samej listy zostanie zastąpiony.",
+            "Save %d marked channels in a separate bouquet? This replaces an earlier selection from the same list.")
+        self.session.openWithCallback(self._confirm_export, MessageBox, prompt % len(self.marked), MessageBox.TYPE_YESNO)
+
+    def _confirm_export(self, yes):
+        if yes:
+            self.close([ch for ch in self.channels if ch.get("url") in self.marked])
+
     def selection_changed(self):
         current = self["items"].getCurrent()
-        self["details"].setText(str(current[1].get("group", "")) if current else self.text("Brak wyników", "No matches"))
+        details = str(current[1].get("group", "")) if current else self.text("Brak wyników", "No matches")
+        if self.world:
+            details = self.text("Zaznaczone: %s", "Marked: %s") % len(self.marked) + "   •   " + details
+        self["details"].setText(details)
 
     def change_page(self, direction):
         self.page = (self.page + direction) % max(1, getattr(self, "pages", 1))

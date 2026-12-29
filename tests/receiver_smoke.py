@@ -199,7 +199,15 @@ with tempfile.TemporaryDirectory() as directory:
     main.recent_media.path = str(directory / 'recent.json')
     for callback in main.onLayoutFinish:
         callback()
-    assert len(main['menu_list'].list) == 10
+    assert len(main['menu_list'].list) == 11
+    assert main['menu_list'].list[2][1] == 'world'
+    key_actions = []
+    dispatch = main._dispatch
+    main._dispatch = key_actions.append
+    for number in range(1,10):
+        main.onNumberKey(number)
+    assert key_actions == ['m3u_url','m3u_file','xtream','mac','favorites','manage','stats','webif','update']
+    main._dispatch = dispatch
     main.showManagementMenu()
     main._dispatch('intro_toggle')
     assert json.loads(Path(dream.CONFIG_FILE).read_text())['intro_enabled'] is False
@@ -264,10 +272,47 @@ with tempfile.TemporaryDirectory() as directory:
     assert intro.closed_result == (True,)
     assert intro.finished
 
+    # Exercise the directory, existing browser, selection across search,
+    # favorites, export confirmation and the actual worker. No live network.
+    world_row = dict(name='Poland', kind='countries', code='pl', url='https://iptv-org.github.io/iptv/countries/pl.m3u')
+    world_data = b'#EXTM3U\n#EXTINF:-1 tvg-id="First.pl@HD",First\nhttps://tv.test/one\n#EXTINF:-1 tvg-id="Second.pl@HD",Second\nhttps://tv.test/two'
+    dream.world_tv.aio_channels.playlists = lambda: [world_row]
+    dream.world_tv.aio_channels._get = lambda *a: world_data
+    exporter.BOUQUET_DIR = str(directory)
+    existing_map = Path(exporter.EPG_CHANNEL_FILE).read_bytes()
+    old_list, old_source = main.current_playlist, main.last_source
+    main.showMainMenu()
+    main._dispatch('world')
+    session.last_callback(session.opened[-1][2]['list'][0])
+    pump(main)
+    choices = session.opened[-1][2]['list']
+    assert choices[0][0] == 'Polska'
+    session.last_callback(choices[0])
+    pump(main)
+    media_callback = session.last_callback
+    cls,args,kwargs = session.opened[-1]
+    b = cls(session,*args,**kwargs)
+    b.refresh()
+    assert len(b["items"].list) == 2 and b.world
+    b.toggle_mark()
+    b.favorite()
+    assert main.favorites.is_favorite('https://tv.test/one')
+    b.search_done('Second')
+    assert len(b.marked) == 1
+    b.export_marked()
+    session.last_callback(True)
+    media_callback(*b.closed_result)
+    pump(main)
+    world_bouquet = next(directory.glob('userbouquet.iptv_dream_*.tv'))
+    assert '#DESCRIPTION First' in world_bouquet.read_text() and '#DESCRIPTION Second' not in world_bouquet.read_text()
+    assert Path(str(world_bouquet)+'.aio.json').is_file()
+    assert old_list is main.current_playlist and old_source == main.last_source
+    assert Path(exporter.EPG_CHANNEL_FILE).read_bytes() == existing_map
+
     main.startLoading('Mutation', cancellable=False)
     main.close()
     assert not main._closed
     main.stopLoading()
     main.close()
     assert main._tasks.closed
-    print('Receiver UI smoke: OK (startup, menus, file, Xtream worker, browser, player handoff, favorites, intro, close)')
+    print('Receiver UI smoke: OK (startup, menus, file, Xtream worker, browser, player handoff, favorites, intro, World TV, selected bouquet, close)')

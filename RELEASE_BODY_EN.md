@@ -1,5 +1,5 @@
-Version 9.0.1 fixes the native player skin on OpenPLi 10, adds dependency checks and updates EPGImport mappings for live channels. Exporting bouquets preserves custom EPG sources. The channel map contains no private streaming URLs.
+World TV lets you choose live channels by country, language or category. Press OK to watch, green to search, blue for Favorites, yellow to mark stations and MENU to export your selection.
 
-Install the IPK on OpenPLi, restart the GUI, open the playlist and run “Install EPG + map”. Select a source in EPGImport and start a manual import. When importing bouquet channels only, export the playlist to bouquets first.
+Export preserves the provider playlist and EPGImport mapping. A companion file stores station and feed IDs for Simple IPTV EPG. Manual changes to the exported bouquet are protected.
 
-Tested on a computer. Receiver playback and live EPG reception still need hardware verification.
+Restart the Enigma2 GUI after installation. Playback depends on your region, broadcaster and receiver. Computer tests only, no hardware test.

@@ -22,7 +22,7 @@ class ConfigManager:
     def ensure_defaults(self):
         """Upewnia się, że istnieją wszystkie domyślne ustawienia."""
         defaults = {
-            "version": "9.0.1",
+            "version": "9.1.0",
             "intro_enabled": True,
             "language": "auto",
             "debug": False,

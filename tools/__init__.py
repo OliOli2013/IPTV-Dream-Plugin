@@ -6,6 +6,6 @@ must not initialize Xtream/WebIF/EPG screens or fail because an unrelated module
 is unavailable on a particular Enigma2 image.
 """
 
-TOOLS_VERSION = "9.0.1"
+TOOLS_VERSION = "9.1.0"
 
 __all__ = ['TOOLS_VERSION']

@@ -77,10 +77,10 @@ def _read_plugin_version():
         if os.path.exists(ver_path):
             with open(ver_path, "r", encoding="utf-8") as f:
                 v = (f.read() or "").strip()
-                return v or "9.0.1"
+                return v or "9.1.0"
     except Exception:
         pass
-    return "9.0.1"
+    return "9.1.0"
 
 
 def _detect_lang_from_system():

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-IPTV Dream v9.0.1 - szybki, bezpieczny eksport bukietów + EPG/Picon.
+IPTV Dream v9.1.0 - szybki, bezpieczny eksport bukietów + EPG/Picon.
 
 Wersja przebudowana pod mechanizmy zgodne z TvMad:
 - normalizacja nazw kanałów i aliasy picon,
@@ -665,7 +665,44 @@ def create_epg_xml(mapping):
         return False
 
 
-def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type="4097", include_epg_picons=False, reload_services=True):
+def _commit_world_bouquet(filename, body, records):
+    """Keep the original provider EPG map and local user edits intact."""
+    import json
+    from .tools.storage import write_json
+    path = os.path.join(BOUQUET_DIR, filename)
+    sidecar = path + '.aio.json'
+    if os.path.islink(path) or os.path.islink(sidecar):
+        raise ValueError('Refusing to overwrite a link')
+    previous, metadata = None, None
+    if os.path.exists(path):
+        with open(path, 'rb') as f:
+            previous = f.read()
+        if not os.path.isfile(sidecar):
+            raise ValueError('Existing bouquet without a matching AIO record')
+        with open(sidecar, encoding='utf-8') as f:
+            metadata = json.load(f)
+        if (not isinstance(metadata, dict) or metadata.get('version') != 1
+                or metadata.get('bouquet') != filename
+                or metadata.get('sha256') != hashlib.sha256(previous).hexdigest()):
+            raise ValueError('Zmieniony bukiet pozostawiono bez zmian / Edited bouquet preserved')
+    try:
+        _atomic_write(path, body)
+        write_json(sidecar, {'version': 1, 'bouquet': filename, 'channels': records,
+                             'sha256': hashlib.sha256(body.encode('utf-8')).hexdigest()})
+        if not add_to_bouquets_index(filename):
+            raise OSError('cannot add bouquet to bouquets.tv')
+    except Exception:
+        if previous is not None:
+            _atomic_write(path, previous.decode('utf-8'))
+            write_json(sidecar, metadata)
+        else:
+            for dest in (path, sidecar):
+                if os.path.exists(dest):
+                    os.remove(dest)
+        raise
+
+
+def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type="4097", include_epg_picons=False, reload_services=True, world=False):
     """Szybki eksport playlisty do bukietów Enigma2.
 
     Ważne: od v8.0.0 eksport bukietów pozostaje szybki i nie buduje ciężkich map EPG/Picon
@@ -701,10 +738,16 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
     _ensure_dir(BOUQUET_DIR)
     index_path = os.path.join(BOUQUET_DIR, "bouquets.tv")
     _backup_bouquets_once(index_path)
-    _prune_bouquets_index()
+    if not world:
+        _prune_bouquets_index()
+    elif len(groups) != 1:
+        raise ValueError('Expected one selected world list')
 
     for grp, chans in groups.items():
-        filename = _mk_bouquet_filename(bouquet_name, grp)
+        filename = _mk_bouquet_filename(bouquet_name, 'world' if world else grp)
+        if world:
+            from .tools.world_tv import identity_record
+            records = []
         bq_fullpath = os.path.join(BOUQUET_DIR, filename)
         written_in_group = 0
         group_epg_mapping = []
@@ -720,9 +763,14 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
             for ch in chans:
                 try:
                     reference, ref_prefix, title = playback_reference(ch, service_type)
-                    entry = _live_mapping(ch, ref_prefix, title)
-                    if entry:
-                        group_epg_mapping.append(entry)
+                    if world:
+                        record = identity_record(ch, ref_prefix, title)
+                        if record:
+                            records.append(record)
+                    else:
+                        entry = _live_mapping(ch, ref_prefix, title)
+                        if entry:
+                            group_epg_mapping.append(entry)
                     lines.append("#SERVICE " + reference)
                     lines.append("#DESCRIPTION %s" % title)
                     written_in_group += 1
@@ -733,7 +781,14 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
                     except Exception:
                         pass
                     continue
-            _atomic_write(bq_fullpath, "\n".join(lines).rstrip() + "\n")
+            body = "\n".join(lines).rstrip() + "\n"
+            if world:
+                if not written_in_group or written_in_group != len(chans):
+                    raise ValueError('Incomplete selection')
+                _commit_world_bouquet(filename, body, records)
+                total_bouquets, total_channels = 1, written_in_group
+                continue
+            _atomic_write(bq_fullpath, body)
         except Exception as e:
             msg = '[IPTVDream] Export bouquet error %s: %s' % (filename, e)
             print(msg)
@@ -766,7 +821,8 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
         last_error = export_errors[-1] if export_errors else 'no valid stream URLs found'
         raise Exception('No channels exported. %s' % last_error)
 
-    _prune_bouquets_index()
+    if not world:
+        _prune_bouquets_index()
 
     # Always keep a small exact EPGImport map in sync with exported bouquets.
     # This is local file I/O only; no network/picon work is performed here.
@@ -775,7 +831,7 @@ def export_bouquets(playlist, bouquet_name=None, keep_groups=True, service_type=
 
     # Ciężkie EPG/Picon można nadal uruchomić świadomie przez osobny tryb,
     # ale GUI domyślnie wywołuje szybki eksport bez tych operacji.
-    if include_epg_picons:
+    if include_epg_picons and not world:
         try:
             # Lekka kompatybilność wsteczna; nie jest używana przez główny przycisk export.
             epg_mapping = []

@@ -1,5 +1,5 @@
-Wydanie 9.0.1 poprawia wybór systemowej skórki odtwarzacza, instalację zależności w OpenPLi 10.0 i mapowanie EPG dla kanałów LIVE. Adres strumienia nie trafia do mapy EPG. Eksport bukietu zachowuje skonfigurowane źródła.
+W menu głównym wybierz „Telewizja światowa”, a następnie kraj, język albo kategorię. Polska i język polski znajdują się na początku list. OK uruchamia kanał, zielony przycisk wyszukuje, niebieski dodaje do ulubionych, a żółty zaznacza pozycje. Naciśnij MENU, aby zapisać zaznaczone stacje w oddzielnym bukiecie.
 
-Na OpenPLi wybierz IPK. Po aktualizacji zrestartuj GUI, wczytaj listę i wybierz „Instaluj EPG + przypisz”. Następnie wybierz źródło w EPGImport i uruchom import. Opcja „tylko kanały z bukietów” wymaga wcześniejszego eksportu listy.
+Eksport zachowuje dotychczasową playlistę dostawcy i mapę EPGImport. Identyfikatory stacji i wariantów dla Simple IPTV EPG zapisują się obok bukietu. Jeśli ręcznie zmienisz bukiet, ponowny eksport go nie nadpisze.
 
-Testy wykonano na komputerze. Odtwarzanie i odbiór EPG na fizycznym tunerze wymagają sprawdzenia.
+Po instalacji uruchom ponownie GUI Enigma2. Na OpenPLi wybierz IPK. Dostępność transmisji zależy od regionu, nadawcy i odtwarzacza. Testy wykonano na komputerze, bez fizycznego tunera.

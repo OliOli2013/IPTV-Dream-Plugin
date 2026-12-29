@@ -62,6 +62,7 @@ from .tools.storage import write_json
 from .tools.tasks import TaskScope, TaskCancelled
 from .tools.ui import fit_skin
 from .tools.media import RecentMedia
+from .tools import world_tv
 
 def _read_version():
     try:
@@ -74,7 +75,7 @@ def _read_version():
                     return v
     except Exception:
         pass
-    return "9.0.1"
+    return "9.1.0"
 
 PLUGIN_VERSION = _read_version()
 CONFIG_FILE = "/etc/enigma2/iptvdream_v6_config.json"
@@ -446,7 +447,7 @@ class IPTVDreamV6(Screen):
     # AIO Panel-inspired native Enigma2 layout. It uses only built-in fonts and
     # widgets to keep compatibility across OpenATV/OpenPLi/OpenHDF/OpenViX skins.
     skin = """
-    <screen name="IPTVDreamV6" position="center,center" size="1200,680" title="IPTV Dream v9.0.1">
+    <screen name="IPTVDreamV6" position="center,center" size="1200,680" title="IPTV Dream v9.1.0">
         <eLabel position="0,0" size="1200,680" backgroundColor="#06111d" zPosition="-10" />
 
         <!-- Header: clean, centred, no e-mail/social clutter -->
@@ -464,7 +465,7 @@ class IPTVDreamV6(Screen):
         <!-- Left navigation -->
         <eLabel position="16,117" size="520,340" backgroundColor="#071421" zPosition="-8" />
         <eLabel position="16,117" size="520,1" backgroundColor="#1c6078" zPosition="-5" />
-        <widget name="menu_list" position="30,130" size="492,316" font="Regular;22" itemHeight="31" scrollbarMode="showOnDemand" enableWrapAround="1" transparent="1" foregroundColor="#edf4f8" foregroundColorSelected="#ffffff" backgroundColorSelected="#0b5a6b" />
+        <widget name="menu_list" position="30,130" size="492,316" font="Regular;21" itemHeight="28" scrollbarMode="showOnDemand" enableWrapAround="1" transparent="1" foregroundColor="#edf4f8" foregroundColorSelected="#ffffff" backgroundColorSelected="#0b5a6b" />
 
         <!-- Right context information -->
         <eLabel position="552,117" size="632,340" backgroundColor="#081725" zPosition="-8" />
@@ -726,6 +727,12 @@ class IPTVDreamV6(Screen):
 
     def _help_for_action(self, action):
         key = action[0] if isinstance(action, tuple) and action else action
+        if key == "world":
+            return (world_tv.names(self.lang)[0],
+                    "Wybierz kraj, język lub kategorię. Oglądaj kanały na żywo, zapisuj ulubione i utwórz własny bukiet. Niektóre stacje mają ograniczenia regionalne."
+                    if self.lang == "pl" else
+                    "Browse live channels by country, language or category. Save favorites or create a separate bouquet. Some stations have regional restrictions.",
+                    "OK otwiera katalog" if self.lang == "pl" else "OK opens the directory")
         if key == "project":
             return PROJECT_HELP.get(self.lang, PROJECT_HELP["en"])
         lang_map = ACTION_HELP.get(self.lang, ACTION_HELP.get("en", {}))
@@ -887,6 +894,9 @@ class IPTVDreamV6(Screen):
         if not lst:
             return
         idx = int(n) - 1
+        # The unnumbered world directory must not change shortcuts 1–9.
+        if self.menu_context == 'main' and idx >= 2:
+            idx += 1
         if idx < 0 or idx >= len(lst):
             return
         try:
@@ -936,6 +946,7 @@ class IPTVDreamV6(Screen):
         items = [
             ("%s  %s" % (N(1), lbl1), "m3u_url"),
             ("%s  %s" % (N(2), lbl2), "m3u_file"),
+            ("•  " + world_tv.names(self.lang)[0], "world"),
             ("%s  %s" % (N(3), lbl3), "xtream"),
             ("%s  %s" % (N(4), lbl4), "mac"),
             ("%s  %s" % (N(5), lbl5), "favorites"),
@@ -1148,6 +1159,8 @@ class IPTVDreamV6(Screen):
                 return self.playMedia(ch)
 
         # string actions
+        if action == "world":
+            return self.openWorld()
         if action == "m3u_url":
             return self.openUrl()
         if action == "m3u_file":
@@ -1320,6 +1333,70 @@ class IPTVDreamV6(Screen):
                 return
             self.stopLoading()
             self["status_bar"].setText(_("Przekroczono czas ładowania (timeout).", self.lang))
+
+    def openWorld(self):
+        labels = world_tv.names(self.lang)
+        self.session.openWithCallback(self._world_kind, ChoiceBox, title=labels[0],
+            list=list(zip(labels[1:], world_tv.KINDS)))
+
+    def _world_kind(self, selected):
+        if not selected or not self.startLoading(world_tv.names(self.lang)[0], timeout_ms=45000):
+            return
+        title, kind = selected
+        language = self.lang
+        def catalogue():
+            return world_tv.choices(world_tv.aio_channels.playlists(), kind, language)
+        def loaded(rows, error):
+            self.stopLoading()
+            if error or not rows:
+                return self._world_error()
+            self["status_bar"].setText(world_tv.names(language)[0])
+            self._world_choices(title, rows)
+        self._tasks.run(catalogue, loaded)
+
+    def _world_choices(self, title, rows):
+        # Keep the first (local) option immediately available. On a receiver
+        # a 200-item ChoiceBox is much slower to navigate than short ranges.
+        if len(rows) > 40:
+            blocks = [rows[i:i+24] for i in range(1, len(rows), 24)]
+            choices = [rows[0]] + [(block[0][0] + " – " + block[-1][0], block) for block in blocks]
+        else:
+            choices = rows
+        def picked(choice):
+            if not choice:
+                return self.openWorld()
+            if isinstance(choice[1], list):
+                return self._world_choices(choice[0], choice[1])
+            self._world_load(choice)
+        self.session.openWithCallback(picked, ChoiceBox, title=title, list=choices)
+
+    def _world_error(self):
+        text = ("Nie udało się otworzyć listy lub brakuje kanałów na żywo. Wybierz inną listę albo spróbuj później."
+                if self.lang == "pl" else "No live channels available. Choose a different list or try again later.")
+        self["status_bar"].setText(text)
+        self.session.open(MessageBox, text, MessageBox.TYPE_ERROR, timeout=7)
+
+    def _world_load(self, choice):
+        title, row = choice
+        label = world_tv.group_title(title, self.lang)
+        if not self.startLoading(label, timeout_ms=60000):
+            return
+        progress = self._tasks.progress(self.updateProgress)
+        loader = self.loader
+        def done(channels, error):
+            self.stopLoading()
+            if error or not channels:
+                return self._world_error()
+            from .media_screen import MediaBrowser
+            self["status_bar"].setText(label)
+            def selected(marked=None):
+                if not marked:
+                    return
+                source = 'AIO World %s %s' % (row['kind'], row['code'])
+                self._export_channels(world_tv.bouquet_rows(marked, label), source, world=True)
+            self.session.openWithCallback(selected, MediaBrowser, channels, self.playMedia,
+                                          self.addMediaFavorite, self.lang, label, world=True)
+        self._tasks.run(lambda: world_tv.load(row, loader, progress), done)
 
     # ---------- M3U URL ----------
 
@@ -1724,7 +1801,10 @@ class IPTVDreamV6(Screen):
         self.session.open(MediaBrowser, channels, self.playMedia, self.addMediaFavorite, self.lang, title)
 
     def addMediaFavorite(self, channel):
-        self.favorites.add_to_favorites(channel, group_name="IPTV Dream")
+        if not self.favorites.add_to_favorites(channel, group_name="IPTV Dream"):
+            self.session.open(MessageBox, "Nie zapisano ulubionych." if self.lang == "pl" else "Favorites could not be saved.",
+                              MessageBox.TYPE_ERROR, timeout=5)
+            return
         self.session.open(MessageBox, "Dodano do ulubionych." if self.lang == "pl" else "Added to favorites.", MessageBox.TYPE_INFO, timeout=2)
 
     def playMedia(self, channel):
@@ -2204,6 +2284,8 @@ class IPTVDreamV6(Screen):
                     try:
                         os.remove(fp)
                         removed += 1
+                        if os.path.isfile(fp + '.aio.json'):
+                            os.remove(fp + '.aio.json')
                     except Exception:
                         pass
 
@@ -2305,9 +2387,12 @@ class IPTVDreamV6(Screen):
             self.session.open(MessageBox, _("Nie wybrano kanałów do eksportu.", self.lang), MessageBox.TYPE_INFO, timeout=3)
             return
 
+        self._export_channels(final_list, self.playlist_name)
+
+    def _export_channels(self, final_list, name, world=False):
         if not self.startLoading(_("exporting_bouquets", self.lang), cancellable=False):
             return
-        name, service_type = self.playlist_name, str(self.service_type)
+        service_type = str(self.service_type)
 
         def done(result, error):
             self.stopLoading()
@@ -2325,7 +2410,7 @@ class IPTVDreamV6(Screen):
             self["status_bar"].setText(message)
             self.session.open(MessageBox, message, MessageBox.TYPE_INFO)
 
-        self._tasks.run(lambda: export_bouquets(final_list, name, service_type=service_type, reload_services=False), done)
+        self._tasks.run(lambda: export_bouquets(final_list, name, service_type=service_type, reload_services=False, world=world), done)
 
     # ---------- close ----------
 
